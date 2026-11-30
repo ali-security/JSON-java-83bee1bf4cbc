@@ -1227,7 +1227,7 @@ public class JSONObject {
             return (BigInteger) val;
         }
         if (val instanceof BigDecimal){
-            return ((BigDecimal) val).toBigInteger();
+            return bigDecimalToBigInteger((BigDecimal) val, defaultValue);
         }
         if (val instanceof Double || val instanceof Float){
             if (!numberIsFinite((Number)val)) {
@@ -1248,12 +1248,39 @@ public class JSONObject {
             // that type cast support that may truncate the decimal.
             final String valStr = val.toString();
             if(isDecimalNotation(valStr)) {
-                return new BigDecimal(valStr).toBigInteger();
+                return bigDecimalToBigInteger(new BigDecimal(valStr), defaultValue);
             }
             return new BigInteger(valStr);
         } catch (Exception e) {
             return defaultValue;
         }
+    }
+
+    /**
+     * Truncates a BigDecimal to a BigInteger without materialising an
+     * unbounded integer.
+     *
+     * @param bd value to convert
+     * @param defaultValue value returned when the integer part of bd would
+     *          exceed 1000 decimal digits.
+     * @return BigInteger conversion of bd, or the defaultValue if its integer
+     *          part is too large.
+     */
+    private static BigInteger bigDecimalToBigInteger(BigDecimal bd, BigInteger defaultValue) {
+        final long integerDigits = (long) bd.precision() - bd.scale();
+        // Same ceiling as the parse-time number length guard in stringToValue:
+        // refuse to materialise an integer whose decimal representation would
+        // exceed 1000 digits. Prevents DoS via short exponent literals like
+        // 1e100000000 (CVE-2026-59171).
+        if (integerDigits > 1000) {
+            return defaultValue;
+        }
+        // |bd| < 1, so the truncated value is zero. Answer directly instead of
+        // letting toBigInteger() build 10^scale for literals like 1e-100000000.
+        if (integerDigits <= 0) {
+            return BigInteger.ZERO;
+        }
+        return bd.toBigInteger();
     }
 
     /**
@@ -2300,7 +2327,9 @@ public class JSONObject {
         char initial = string.charAt(0);
         if ((initial >= '0' && initial <= '9') || initial == '-') {
             try {
-                return stringToNumber(string);
+                if (string.length() <= 1000) {
+                    return stringToNumber(string);
+                }
             } catch (Exception ignore) {
             }
         }
